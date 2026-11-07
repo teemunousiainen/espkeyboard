@@ -1,3 +1,4 @@
+
 #include "MCP23017.h"
 
 /*pin definitions 
@@ -13,7 +14,7 @@ MCP23017 mcp1(I2C_SDA, I2C_SCL);  //create mcp instance
 #define MIDI_NOTE_C2 36
 
 int value, b, i, j, key, note;
-int debug_mode = 1;
+int debug_mode = 0;
 unsigned long led_ts = 0;
 
 void noteOn(int cmd, int pitch, int velocity, int i, int j);
@@ -130,7 +131,7 @@ void MCP23017Keyboard::Init(void)
   this->mcp->write_gpio(MCP23017_PORTB, 0x00, this->address);
 }
 
-int time_threshold = 2000;
+int time_threshold = 500;
 
 void MCP23017Keyboard::poll_status(void)
 {
@@ -144,7 +145,7 @@ void MCP23017Keyboard::poll_status(void)
       mcp1.write_gpio(MCP23017_PORTA, 0x1 << this->output_pins[j], this->address);
     else
       mcp1.write_gpio(MCP23017_PORTB, 0x1 << (this->output_pins[j] - 8), this->address);
-    delay(10);
+    delay(1);
 
 
     value = mcp1.read_gpio(MCP23017_PORTA, this->address) | (mcp1.read_gpio(MCP23017_PORTB, this->address) << 8);
@@ -171,6 +172,30 @@ void MCP23017Keyboard::poll_status(void)
       }
     }
   }
+  
+}
+
+void cc_change(int cmd, int cc, int value) 
+{
+  digitalWrite(LED_BUILTIN, LOW); // Turn on LED
+  led_ts = micros();
+
+  if (debug_mode)
+  { 
+    Serial.print("Ch ");
+    Serial.print(cmd);
+    Serial.print(" CC ");
+    Serial.print(cc);
+    Serial.print(" Value ");
+    Serial.print(value);
+    Serial.println("");
+  }
+  else
+  {
+    Serial.write(cmd);
+    Serial.write(cc);
+    Serial.write(value);
+  }
 }
 
 void noteOn(int cmd, int pitch, int velocity, int i, int j) 
@@ -182,6 +207,8 @@ void noteOn(int cmd, int pitch, int velocity, int i, int j)
   {
     if (velocity == 0) 
     {
+      Serial.print("Ch ");
+      Serial.print(cmd);
       Serial.print("Note ");
       Serial.print(pitch);
       Serial.print(" off");
@@ -189,6 +216,8 @@ void noteOn(int cmd, int pitch, int velocity, int i, int j)
     }
     else 
     {
+      Serial.print("Ch ");
+      Serial.print(cmd);
       Serial.print("Note ");
       Serial.print(pitch);
       Serial.print(" on ");
@@ -214,6 +243,7 @@ MCP23017Keyboard *upper_keyb;
 
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(D5, INPUT);
 
   Serial.begin(74880);
 
@@ -226,7 +256,7 @@ void setup() {
     Serial.println("OK!");
 
   int lower_pinmap[] = {-4, -3, -2, -1, 11,10,9,7,   0, 1, 2, 3, 4,5,6,8};
-  lower_keyb = new MCP23017Keyboard(&mcp1, MCP23017_ADDRESS_21, 4, 12, MIDI_NOTE_F3, lower_pinmap, 1);
+  lower_keyb = new MCP23017Keyboard(&mcp1, MCP23017_ADDRESS_21, 4, 12, MIDI_NOTE_F3 - 4, lower_pinmap, 1);
   if (debug_mode)
     Serial.println("Initializing Lower Keyboard");
   lower_keyb->Init();
@@ -234,7 +264,7 @@ void setup() {
     Serial.println("OK!");
 
   int upper_pinmap[] = {-4, -3, -2, -1, 11,10,9,8,   0, 1, 2, 3, 4,5,6,7};
-  upper_keyb = new MCP23017Keyboard(&mcp1, MCP23017_ADDRESS_20, 4, 12, MIDI_NOTE_F3, upper_pinmap, 0);
+  upper_keyb = new MCP23017Keyboard(&mcp1, MCP23017_ADDRESS_20, 4, 12, MIDI_NOTE_F3 - 4, upper_pinmap, 0);
   if (debug_mode)
     Serial.println("Initializing Upper Keyboard");
   upper_keyb->Init();
@@ -242,7 +272,26 @@ void setup() {
     Serial.println("OK!");
 }
 
+int ov = 0;
+int odv = 0;
+
 void loop() {
+
+  // Expression Pedal
+  int sensorValue = analogRead(A0);
+  if (abs(sensorValue - ov) > 10) {
+    cc_change(0xb0, 11, 127 * sensorValue / 1024);
+  }
+
+  int dv = digitalRead(D5);
+  if (odv != dv) {
+    if (dv == 1) {
+      cc_change(0xb0, 64, 127);
+    } else {
+      cc_change(0xb0, 64, 0);
+    }
+  }
+
   if ((led_ts != 0) && (micros() - led_ts > 30000))
   {
     digitalWrite(LED_BUILTIN, HIGH); // Turn off LED
@@ -251,4 +300,7 @@ void loop() {
   pedals->poll_status();
   lower_keyb->poll_status();
   upper_keyb->poll_status();
+  
+  ov = sensorValue;
+  odv = dv;
 }
